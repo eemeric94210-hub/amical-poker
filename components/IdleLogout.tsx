@@ -16,13 +16,19 @@ const ACTIVITY_EVENTS = ["mousemove", "keydown", "click", "scroll", "touchstart"
 // attendre et déconnecte activement, avec redirection). La dernière
 // activité est notée dans localStorage, partagée entre les onglets du même
 // navigateur, pour qu'agir dans l'un évite la déconnexion des autres.
+//
+// Ne s'applique pas si la session a été ouverte avec "Se souvenir de moi"
+// (voir app/connexion/page.tsx et lib/auth.ts) : dans ce cas la session dure
+// 30 jours et ne doit pas être coupée par une simple inactivité ponctuelle —
+// c'est tout l'intérêt de cette case.
 export default function IdleLogout() {
   const { data: session } = useSession();
   const isLoggedIn = !!session?.user;
+  const rememberMe = !!session?.user?.rememberMe;
   const lastMarkRef = useRef(0);
 
   useEffect(() => {
-    if (!isLoggedIn) return;
+    if (!isLoggedIn || rememberMe) return;
 
     function readLastActivity(): number {
       try {
@@ -62,7 +68,7 @@ export default function IdleLogout() {
       ACTIVITY_EVENTS.forEach((evt) => window.removeEventListener(evt, markActivity));
       clearInterval(interval);
     };
-  }, [isLoggedIn]);
+  }, [isLoggedIn, rememberMe]);
 
   return null;
 }

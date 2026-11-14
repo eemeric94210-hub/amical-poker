@@ -8,6 +8,7 @@ import PasswordInput from "@/components/PasswordInput";
 export default function ConnexionPage() {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -16,7 +17,12 @@ export default function ConnexionPage() {
     setLoading(true);
     setError(null);
 
-    const res = await signIn("credentials", { identifier, password, redirect: false });
+    const res = await signIn("credentials", {
+      identifier,
+      password,
+      rememberMe: rememberMe ? "true" : "false",
+      redirect: false,
+    });
 
     if (res?.error) {
       setLoading(false);
@@ -77,7 +83,19 @@ export default function ConnexionPage() {
             onChange={(e) => setPassword(e.target.value)}
             className="w-full bg-white border border-ink/15 text-ink rounded px-3.5 py-3 text-sm"
           />
-          <div className="text-right mt-1.5">
+          <div className="flex items-center justify-between mt-1.5">
+            <label
+              className="flex items-center gap-1.5 text-xs text-sage select-none"
+              title="Reste connecté 30 jours sur cet appareil au lieu de 8h"
+            >
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="accent-forest"
+              />
+              Se souvenir de moi
+            </label>
             <Link href="/mot-de-passe-oublie" className="text-xs text-sage underline hover:text-ink">
               Mot de passe oublié ?
             </Link>

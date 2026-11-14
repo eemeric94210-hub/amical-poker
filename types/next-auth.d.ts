@@ -6,6 +6,7 @@ declare module "next-auth" {
       id: string;
       role: string;
       nickname?: string | null;
+      rememberMe?: boolean;
     } & DefaultSession["user"];
   }
 
@@ -13,6 +14,7 @@ declare module "next-auth" {
     id: string;
     role: string;
     nickname?: string | null;
+    rememberMe?: boolean;
   }
 }
 
@@ -21,5 +23,6 @@ declare module "next-auth/jwt" {
     id: string;
     role: string;
     nickname?: string | null;
+    rememberMe?: boolean;
   }
 }
