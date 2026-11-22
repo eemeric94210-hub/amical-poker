@@ -9,6 +9,7 @@ import HelperMascot from "@/components/HelperMascot";
 import FeteParticles from "@/components/home/FeteParticles";
 import FeteDayRollover from "@/components/home/FeteDayRollover";
 import FetePreviewBar from "@/components/home/FetePreviewBar";
+import FlashRivalsPromo from "@/components/home/FlashRivalsPromo";
 import { authOptions, hasRole } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { jsonLdScriptProps, roundEventJsonLd } from "@/lib/seo";
@@ -524,6 +525,9 @@ export default async function HomePage(props: { searchParams: Promise<{ previewD
           </div>
         </div>
       </section>
+
+      {/* ── PROMO FLASH RIVALS (l'autre appli de poker du club) ─────── */}
+      <FlashRivalsPromo />
 
       {/* ── CHIFFRES CLÉS ───────────────────────────── */}
       <section className="px-7 py-16 border-t border-white/10">

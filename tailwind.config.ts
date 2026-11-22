@@ -21,6 +21,12 @@ const config: Config = {
         crimson: "#ff1f3d",
         "crimson-dark": "#7a0012",
         noir: "#050505",
+        // Ambiance "Cognac" de Flash Rivals (l'autre appli de poker du club),
+        // utilisée pour distinguer visuellement son encart promotionnel sur
+        // l'accueil (voir components/home/FlashRivalsPromo.tsx).
+        cognac: "#8a5a2b",
+        "cognac-light": "#d9a24a",
+        "cognac-dark": "#2e1a0c",
       },
       fontFamily: {
         serif: ["Fraunces", "serif"],
