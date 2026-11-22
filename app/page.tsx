@@ -410,6 +410,10 @@ export default async function HomePage(props: { searchParams: Promise<{ previewD
       <FeteDayRollover />
       {/* ── BANDEAU ACTUS "EN DIRECT" (repris de la Gazette Poker) ───── */}
       <NewsTicker items={tickerItems} />
+      {/* ── PROMO FLASH RIVALS (l'autre appli de poker du club) ─────────
+          Placée tout en haut, avant le hero, pour qu'elle soit visible
+          sans avoir à défiler (le hero occupe quasi tout l'écran). ──── */}
+      <FlashRivalsPromo />
       {/* ── HERO ÉVÉNEMENTIEL : habillage (dégradé, halos, particules) et
           message dépendent de la fête du jour — voir lib/fetes/themes.ts.
           Structure et identité de marque (logo, titre, signature, CTAs)
@@ -525,9 +529,6 @@ export default async function HomePage(props: { searchParams: Promise<{ previewD
           </div>
         </div>
       </section>
-
-      {/* ── PROMO FLASH RIVALS (l'autre appli de poker du club) ─────── */}
-      <FlashRivalsPromo />
 
       {/* ── CHIFFRES CLÉS ───────────────────────────── */}
       <section className="px-7 py-16 border-t border-white/10">
