@@ -93,8 +93,17 @@ const FAQ_ITEMS: { q: string; a: React.ReactNode }[] = [
 
 async function getNextRound() {
   try {
+    // On exige aussi une date >= aujourd'hui : une manche dont le statut
+    // n'a pas été repassé à TERMINEE après coup (oubli côté admin) ne doit
+    // jamais continuer à s'afficher comme "prochaine manche" sur l'accueil
+    // une fois sa date passée (ex: une manche CFEPA d'il y a quelques jours).
+    const startOfToday = new Date();
+    startOfToday.setUTCHours(0, 0, 0, 0);
     return await prisma.round.findFirst({
-      where: { status: { in: ["INSCRIPTIONS_OUVERTES", "A_VENIR"] } },
+      where: {
+        status: { in: ["INSCRIPTIONS_OUVERTES", "A_VENIR"] },
+        date: { gte: startOfToday },
+      },
       orderBy: { date: "asc" },
       include: { _count: { select: { registrations: true } } },
     });
@@ -419,7 +428,7 @@ export default async function HomePage(props: { searchParams: Promise<{ previewD
           Structure et identité de marque (logo, titre, signature, CTAs)
           inchangées quel que soit le thème. ───────────────────────── */}
       <section
-        className="relative overflow-hidden flex items-center justify-center px-7 py-10 min-h-[calc(100vh-136px)] lg:min-h-[calc(100vh-166px)]"
+        className="relative overflow-hidden flex items-center justify-center px-7 py-10 min-h-[calc(100vh-216px)] lg:min-h-[calc(100vh-246px)]"
         style={{ background: feteTheme.backgroundGradient }}
       >
         {canPreviewFetes && <FetePreviewBar initialDate={requestedPreviewDate ?? null} />}
