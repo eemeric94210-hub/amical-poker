@@ -22,11 +22,24 @@ export type RankingTableRow = {
   totalBonusPoints: number;
 };
 
-type SortKey = "rank" | "name" | "points" | "bonus" | "participations" | "wins" | "podiums" | "kills";
+type SortKey =
+  | "rank"
+  | "evolution"
+  | "name"
+  | "points"
+  | "bonus"
+  | "participations"
+  | "wins"
+  | "podiums"
+  | "kills";
 type SortDir = "asc" | "desc";
 
 const SORT_VALUE: Record<SortKey, (r: RankingTableRow) => string | number> = {
   rank: (r) => r.rank,
+  // Pas d'évolution connue (première manche du joueur, ou saison sans
+  // historique) : traité comme 0 (ni gain ni perte) pour se classer entre
+  // les deux, plutôt que de planter le tri.
+  evolution: (r) => r.evolution ?? 0,
   name: (r) => r.displayName.toLocaleLowerCase("fr-FR"),
   points: (r) => r.totalPoints,
   bonus: (r) => r.totalBonusPoints,
@@ -38,8 +51,12 @@ const SORT_VALUE: Record<SortKey, (r: RankingTableRow) => string | number> = {
 
 // Direction la plus utile par défaut au premier clic sur une colonne : par
 // ordre alphabétique pour le nom, du meilleur au moins bon pour les chiffres.
+// Pour "Évol.", desc affiche d'abord les plus grosses progressions (places
+// gagnées), un second clic bascule vers les plus grosses chutes (places
+// perdues) — cohérent avec le sens de RankChangeArrow (delta > 0 = gagné).
 const DEFAULT_DIR: Record<SortKey, SortDir> = {
   rank: "asc",
+  evolution: "desc",
   name: "asc",
   points: "desc",
   bonus: "desc",
@@ -129,9 +146,12 @@ export default function RankingTable({
         <thead>
           <tr className="bg-paper-dim text-left text-xs uppercase tracking-wide text-sage">
             <Th label="#" sortKey="rank" />
-            <th className="px-2 sm:px-4 py-2.5 sm:py-3 text-center" title="Évolution depuis la dernière manche">
-              Évol.
-            </th>
+            <Th
+              label="Évol."
+              sortKey="evolution"
+              align="center"
+              title="Évolution depuis la dernière manche — cliquez pour trier par nombre de places gagnées ou perdues"
+            />
             <Th label="Joueur" sortKey="name" />
             <Th label="Points" sortKey="points" align="right" />
             <Th
