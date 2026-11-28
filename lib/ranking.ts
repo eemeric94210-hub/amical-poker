@@ -671,46 +671,98 @@ export async function computeRankChanges(seasonId: string): Promise<Map<string, 
 }
 
 /**
- * Joueurs ayant actuellement un bounty sur la tête sur le classement
- * GÉNÉRAL (MTT/Deepstack uniquement — jamais le Sit&Go, qui a son propre
- * classement et son propre titre, voir getCurrentSitngoBounty ci-dessous :
- * les deux systèmes de bounty sont volontairement étanches l'un de l'autre,
- * chacun affiché uniquement sur son propre tableau) — champions "en titre"
- * au sens du bonus "chasseur de champion" ci-dessus (CHAMPION_BUST_BONUS) :
- * ils ont gagné la dernière manche jouée d'un format donné et personne n'a
- * depuis gagné de manche plus récente de ce même format (qu'ils aient
- * eux-mêmes rejoué sans perdre le titre, ou pas encore rejoué du tout —
- * seule la victoire d'un AUTRE joueur sur une manche plus récente fait
- * passer le titre). Sert au médaillon affiché à côté du pseudo sur
- * /classement (voir components/RankingTable).
+ * Détenteur ACTUEL du bounty du classement GÉNÉRAL (MTT + Deepstack, qui
+ * partagent ici un seul et même bounty — jamais le Sit&Go, qui a son propre
+ * titre indépendant, voir getCurrentSitngoBounty ci-dessous). Système
+ * DISTINCT du bonus "chasseur de champion" ci-dessus (CHAMPION_BUST_BONUS,
+ * qui reste inchangé et continue de suivre MTT et Deepstack séparément pour
+ * le calcul des points) : ici, un seul médaillon à la fois, qui ne change
+ * de mains QUE lorsque son détenteur se fait personnellement BUSTER dans
+ * une manche MTT ou Deepstack ultérieure — gagner une manche ne suffit pas
+ * à prendre le titre à quelqu'un qui n'y a pas joué (il le garde alors,
+ * même sans l'avoir emporté cette fois) ; c'est le busteur du détenteur,
+ * pas forcément le vainqueur de la manche, qui hérite du titre.
  *
- * Le titre MTT et le titre Deepstack se transmettent d'une saison à
- * l'autre (voir previousFormatWinner).
+ * Parcourt l'historique chronologique complet des manches MTT/Deepstack :
+ * le tout premier vainqueur devient détenteur ; à chaque manche suivante —
+ *  - si le détenteur en titre la regagne, le titre reste chez lui (la
+ *    valeur affichée, 5 pts MTT ou 10 pts Deepstack, se met à jour sur le
+ *    format de cette victoire) ;
+ *  - si le détenteur s'y fait buster, le titre passe à son busteur (repli
+ *    sur le vainqueur de la manche si aucun busteur n'est renseigné) ;
+ *  - sinon (détenteur absent, ou présent sans être ni vainqueur ni busté),
+ *    rien ne change.
  *
- * Retourne une Map memberId → liste des titres détenus (ex. ["MTT"], ou
- * ["MTT", "Deepstack"] si la même personne cumule les deux).
+ * Retourne une Map à au plus une entrée : memberId → ["MTT (5 pts)"] ou
+ * ["Deepstack (10 pts)"], pour rester compatible avec le champ `bounty` de
+ * RankingTableRow (voir components/RankingTable.tsx).
  */
-export async function getCurrentFormatBounties(): Promise<Map<string, string[]>> {
-  const now = new Date();
-  const [mttWinnerId, deepstackWinnerId] = await Promise.all([
-    previousFormatWinner("MTT", now),
-    previousFormatWinner("DEEPSTACK", now),
-  ]);
+export async function getCurrentGeneralBounty(): Promise<Map<string, string[]>> {
+  const rounds = await prisma.round.findMany({
+    where: { format: { in: ["MTT", "DEEPSTACK"] } },
+    orderBy: { date: "asc" },
+    select: { id: true, format: true },
+  });
+  if (rounds.length === 0) return new Map();
 
-  const bounties = new Map<string, string[]>();
-  function add(memberId: string | null, label: string) {
-    if (!memberId) return;
-    bounties.set(memberId, [...(bounties.get(memberId) ?? []), label]);
+  const roundIds = rounds.map((r) => r.id);
+  const [winners, busts] = await Promise.all([
+    prisma.result.findMany({
+      where: { roundId: { in: roundIds }, position: 1 },
+      select: { roundId: true, memberId: true },
+    }),
+    prisma.roundBust.findMany({
+      where: { roundId: { in: roundIds } },
+      select: { roundId: true, bustedMemberId: true, killerMemberId: true },
+    }),
+  ]);
+  const winnerByRound = new Map(winners.map((w) => [w.roundId, w.memberId]));
+  const bustsByRound = new Map<string, { bustedMemberId: string; killerMemberId: string | null }[]>();
+  for (const b of busts) {
+    const list = bustsByRound.get(b.roundId) ?? [];
+    list.push(b);
+    bustsByRound.set(b.roundId, list);
   }
-  add(mttWinnerId, "MTT");
-  add(deepstackWinnerId, "Deepstack");
-  return bounties;
+
+  let holder: string | null = null;
+  let holderFormat: "MTT" | "DEEPSTACK" | null = null;
+
+  for (const round of rounds) {
+    const winnerId = winnerByRound.get(round.id) ?? null;
+    const roundBusts = bustsByRound.get(round.id) ?? [];
+
+    if (!holder) {
+      if (winnerId) {
+        holder = winnerId;
+        holderFormat = round.format as "MTT" | "DEEPSTACK";
+      }
+      continue;
+    }
+
+    if (holder === winnerId) {
+      // Le détenteur a (re)gagné cette manche : titre conservé, valeur mise à jour.
+      holderFormat = round.format as "MTT" | "DEEPSTACK";
+      continue;
+    }
+
+    const bustOfHolder = roundBusts.find((b) => b.bustedMemberId === holder);
+    if (bustOfHolder) {
+      holder = bustOfHolder.killerMemberId ?? winnerId;
+      holderFormat = round.format as "MTT" | "DEEPSTACK";
+    }
+    // Sinon : détenteur absent de cette manche (ou présent sans être ni
+    // vainqueur ni busté) — rien ne change, il garde son bounty.
+  }
+
+  if (!holder) return new Map();
+  const label = holderFormat === "DEEPSTACK" ? "Deepstack (10 pts)" : "MTT (5 pts)";
+  return new Map([[holder, [label]]]);
 }
 
 /**
- * Équivalent de getCurrentFormatBounties ci-dessus, mais pour le Sit&Go —
+ * Équivalent de getCurrentGeneralBounty ci-dessus, mais pour le Sit&Go —
  * à afficher UNIQUEMENT sur le tableau Sit&Go de /classement, jamais sur le
- * classement général (voir getCurrentFormatBounties). Le titre Sit&Go ne se
+ * classement général (voir getCurrentGeneralBounty). Le titre Sit&Go ne se
  * transmet jamais au-delà de la saison en cours (voir previousSitngoWinner),
  * d'où le paramètre seasonId — à passer comme la saison ACTIVE, ou null si
  * aucune saison active (retourne alors une Map vide).

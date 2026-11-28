@@ -3,7 +3,7 @@ import Link from "next/link";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { computeRankChanges, getCurrentFormatBounties, getCurrentSitngoBounty } from "@/lib/ranking";
+import { computeRankChanges, getCurrentGeneralBounty, getCurrentSitngoBounty } from "@/lib/ranking";
 import { normalizeName } from "@/lib/jimdoSync";
 import RankingPodium from "@/components/RankingPodium";
 import RankingTable from "@/components/RankingTable";
@@ -57,12 +57,13 @@ export default async function ClassementPage() {
   const rankChanges = season ? await computeRankChanges(season.id) : new Map<string, number>();
 
   // Joueurs ayant un bounty sur la tête — deux systèmes bien distincts,
-  // jamais mélangés : le champion MTT/Deepstack en titre (classement
-  // général) et le champion Sit&Go en titre (classement Sit&Go, scope à la
-  // saison active) — voir lib/ranking.ts, getCurrentFormatBounties /
-  // getCurrentSitngoBounty. Affiché par un médaillon à côté du pseudo,
-  // chacun uniquement sur son propre tableau.
-  const formatBounties = await getCurrentFormatBounties();
+  // jamais mélangés : le bounty général, partagé entre MTT et Deepstack et
+  // transmis uniquement quand son détenteur se fait personnellement buster
+  // (classement général), et le champion Sit&Go en titre (classement
+  // Sit&Go, scope à la saison active) — voir lib/ranking.ts,
+  // getCurrentGeneralBounty / getCurrentSitngoBounty. Affiché par un
+  // médaillon à côté du pseudo, chacun uniquement sur son propre tableau.
+  const generalBounty = await getCurrentGeneralBounty();
   const sitngoBounty = await getCurrentSitngoBounty(season?.id ?? null);
 
   // Classement parallèle Sit&Go (RoundFormat.SITNGO) — voir
@@ -129,7 +130,7 @@ export default async function ClassementPage() {
     podiums: r.podiums,
     totalKills: r.totalKills,
     totalBonusPoints: r.totalBonusPoints,
-    bounty: formatBounties.get(r.memberId) ?? null,
+    bounty: generalBounty.get(r.memberId) ?? null,
   }));
 
   // Tant que les manches de la saison ne sont pas ressaisies manche par
