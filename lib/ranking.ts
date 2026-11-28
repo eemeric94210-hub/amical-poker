@@ -671,7 +671,11 @@ export async function computeRankChanges(seasonId: string): Promise<Map<string, 
 }
 
 /**
- * Joueurs ayant actuellement un bounty sur la tête — champions "en titre"
+ * Joueurs ayant actuellement un bounty sur la tête sur le classement
+ * GÉNÉRAL (MTT/Deepstack uniquement — jamais le Sit&Go, qui a son propre
+ * classement et son propre titre, voir getCurrentSitngoBounty ci-dessous :
+ * les deux systèmes de bounty sont volontairement étanches l'un de l'autre,
+ * chacun affiché uniquement sur son propre tableau) — champions "en titre"
  * au sens du bonus "chasseur de champion" ci-dessus (CHAMPION_BUST_BONUS) :
  * ils ont gagné la dernière manche jouée d'un format donné et personne n'a
  * depuis gagné de manche plus récente de ce même format (qu'ils aient
@@ -681,20 +685,16 @@ export async function computeRankChanges(seasonId: string): Promise<Map<string, 
  * /classement (voir components/RankingTable).
  *
  * Le titre MTT et le titre Deepstack se transmettent d'une saison à
- * l'autre (voir previousFormatWinner) ; le titre Sit&Go ne se transmet
- * jamais au-delà de la saison en cours (voir previousSitngoWinner), d'où
- * le paramètre seasonId — à passer comme la saison ACTIVE, ou null si
- * aucune saison active (le titre Sit&Go est alors simplement omis).
+ * l'autre (voir previousFormatWinner).
  *
  * Retourne une Map memberId → liste des titres détenus (ex. ["MTT"], ou
  * ["MTT", "Deepstack"] si la même personne cumule les deux).
  */
-export async function getCurrentBounties(seasonId: string | null): Promise<Map<string, string[]>> {
+export async function getCurrentFormatBounties(): Promise<Map<string, string[]>> {
   const now = new Date();
-  const [mttWinnerId, deepstackWinnerId, sitngoWinnerId] = await Promise.all([
+  const [mttWinnerId, deepstackWinnerId] = await Promise.all([
     previousFormatWinner("MTT", now),
     previousFormatWinner("DEEPSTACK", now),
-    seasonId ? previousSitngoWinner(seasonId, now) : Promise.resolve(null),
   ]);
 
   const bounties = new Map<string, string[]>();
@@ -704,6 +704,22 @@ export async function getCurrentBounties(seasonId: string | null): Promise<Map<s
   }
   add(mttWinnerId, "MTT");
   add(deepstackWinnerId, "Deepstack");
-  add(sitngoWinnerId, "Sit&Go");
   return bounties;
+}
+
+/**
+ * Équivalent de getCurrentFormatBounties ci-dessus, mais pour le Sit&Go —
+ * à afficher UNIQUEMENT sur le tableau Sit&Go de /classement, jamais sur le
+ * classement général (voir getCurrentFormatBounties). Le titre Sit&Go ne se
+ * transmet jamais au-delà de la saison en cours (voir previousSitngoWinner),
+ * d'où le paramètre seasonId — à passer comme la saison ACTIVE, ou null si
+ * aucune saison active (retourne alors une Map vide).
+ *
+ * Retourne une Map memberId → ["Sit&Go"] (au plus une entrée, un seul
+ * champion Sit&Go en titre à la fois).
+ */
+export async function getCurrentSitngoBounty(seasonId: string | null): Promise<Map<string, string[]>> {
+  if (!seasonId) return new Map();
+  const sitngoWinnerId = await previousSitngoWinner(seasonId, new Date());
+  return sitngoWinnerId ? new Map([[sitngoWinnerId, ["Sit&Go"]]]) : new Map();
 }
