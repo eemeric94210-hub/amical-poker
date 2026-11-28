@@ -188,7 +188,7 @@ async function syncPositionsFromBusts(roundId: string) {
 
   const { roundIds, canonicalId } = await resolveGroup(round);
 
-  const [config, busts, registrations, results, canonicalRound] = await Promise.all([
+  const [config, busts, registrations, results, canonicalRound, groupRoundDates] = await Promise.all([
     prisma.rankingConfig.findUnique({ where: { seasonId: round.seasonId } }),
     prisma.roundBust.findMany({ where: { roundId: { in: roundIds } }, orderBy: { createdAt: "asc" } }),
     prisma.roundRegistration.findMany({
@@ -197,6 +197,7 @@ async function syncPositionsFromBusts(roundId: string) {
     }),
     prisma.result.findMany({ where: { roundId: canonicalId }, select: { memberId: true } }),
     prisma.round.findUnique({ where: { id: canonicalId }, select: { date: true } }),
+    prisma.round.findMany({ where: { id: { in: roundIds } }, select: { date: true } }),
   ]);
 
   const participantIds = new Set<string>([
@@ -208,8 +209,21 @@ async function syncPositionsFromBusts(roundId: string) {
   if (n === 0) return;
 
   const tournamentDate = canonicalRound?.date ?? new Date();
+
+  // IMPORTANT (bug corrigé le 28/11/2026, repéré sur TITI/Tortue777 au
+  // Deepstack 1 — voir lib/ranking.ts pour la doc complète) : pour une
+  // manche groupée (Day 1/Day 2), les médaillons d'AVANT cette manche
+  // doivent être calculés avant le DÉBUT du groupe (date du Day 1), jamais
+  // avant sa date canonique (Day 2, la plus récente) — sinon
+  // walkBountyHistory traiterait le Day 1 comme déjà entièrement passé et
+  // en appliquerait la capture en interne avant que la boucle de bonus
+  // ci-dessous ait pu créditer le busteur.
+  const groupStartDate = groupRoundDates.reduce(
+    (min, r) => (r.date < min ? r.date : min),
+    groupRoundDates[0]?.date ?? tournamentDate
+  );
   const [preRoundHoldings, previousSitngoWinnerId] = await Promise.all([
-    round.format !== "SITNGO" ? walkBountyHistory(tournamentDate) : Promise.resolve(new Map<string, BountyHoldings>()),
+    round.format !== "SITNGO" ? walkBountyHistory(groupStartDate) : Promise.resolve(new Map<string, BountyHoldings>()),
     round.format === "SITNGO" ? previousSitngoWinner(round.seasonId, tournamentDate) : Promise.resolve(null),
   ]);
 

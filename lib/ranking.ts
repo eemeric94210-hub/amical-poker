@@ -515,7 +515,7 @@ export async function syncPositionsFromBusts(roundId: string) {
 
   const { roundIds, canonicalId } = await resolveGroup(round);
 
-  const [config, busts, registrations, results, canonicalRound] = await Promise.all([
+  const [config, busts, registrations, results, canonicalRound, groupRoundDates] = await Promise.all([
     prisma.rankingConfig.findUnique({ where: { seasonId: round.seasonId } }),
     prisma.roundBust.findMany({ where: { roundId: { in: roundIds } }, orderBy: { createdAt: "asc" } }),
     prisma.roundRegistration.findMany({
@@ -527,6 +527,7 @@ export async function syncPositionsFromBusts(roundId: string) {
       where: { id: canonicalId },
       select: { date: true, status: true, number: true, label: true },
     }),
+    prisma.round.findMany({ where: { id: { in: roundIds } }, select: { date: true } }),
   ]);
 
   const participantIds = new Set<string>([
@@ -537,12 +538,31 @@ export async function syncPositionsFromBusts(roundId: string) {
   const n = participantIds.size;
   if (n === 0) return;
 
+  const tournamentDate = canonicalRound?.date ?? new Date();
+
   // Médaillons actifs de chacun juste AVANT cette manche (voir
   // walkBountyHistory ci-dessus) — jamais calculé pour le Sit&Go, qui a son
   // propre système indépendant (previousSitngoWinner).
-  const tournamentDate = canonicalRound?.date ?? new Date();
+  //
+  // IMPORTANT (bug corrigé le 28/11/2026, repéré sur TITI/Tortue777 au
+  // Deepstack 1) : pour une manche GROUPÉE (ex. Deepstack Day 1/Day 2, voir
+  // resolveGroup), il faut calculer les médaillons d'AVANT le DÉBUT du
+  // groupe (date du Day 1), jamais avant sa date canonique (Day 2, la plus
+  // récente, utilisée ci-dessus pour tournamentDate). Sinon
+  // walkBountyHistory(tournamentDate) — puisque la date du Day 1 est
+  // antérieure à celle du Day 2 — traiterait le Day 1 comme une manche déjà
+  // entièrement passée et en appliquerait la capture en interne (un bust du
+  // Day 1 vide alors le compteur de médaillons de sa victime) AVANT même que
+  // la boucle de bonus ci-dessous n'ait pu lire ce solde pour créditer le
+  // busteur : le bust du Day 1 ne rapportait alors plus aucun point (constaté
+  // sur TITI, qui avait busté Tortue777 — détenteur du médaillon MTT — lors
+  // du Deepstack 1 Day 1, sans recevoir ses +5 points).
+  const groupStartDate = groupRoundDates.reduce(
+    (min, r) => (r.date < min ? r.date : min),
+    groupRoundDates[0]?.date ?? tournamentDate
+  );
   const [preRoundHoldings, previousSitngoWinnerId] = await Promise.all([
-    round.format !== "SITNGO" ? walkBountyHistory(tournamentDate) : Promise.resolve(new Map<string, BountyHoldings>()),
+    round.format !== "SITNGO" ? walkBountyHistory(groupStartDate) : Promise.resolve(new Map<string, BountyHoldings>()),
     round.format === "SITNGO" ? previousSitngoWinner(round.seasonId, tournamentDate) : Promise.resolve(null),
   ]);
 
