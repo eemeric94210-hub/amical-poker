@@ -3,7 +3,7 @@ import Link from "next/link";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { computeRankChanges } from "@/lib/ranking";
+import { computeRankChanges, getCurrentBounties } from "@/lib/ranking";
 import { normalizeName } from "@/lib/jimdoSync";
 import RankingPodium from "@/components/RankingPodium";
 import RankingTable from "@/components/RankingTable";
@@ -56,6 +56,11 @@ export default async function ClassementPage() {
   // lib/ranking.ts, computeRankChanges.
   const rankChanges = season ? await computeRankChanges(season.id) : new Map<string, number>();
 
+  // Joueurs ayant un bounty sur la tête (champion MTT/Deepstack/Sit&Go en
+  // titre) — voir lib/ranking.ts, getCurrentBounties. Affiché par un
+  // médaillon à côté du pseudo, dans les deux tableaux (général et Sit&Go).
+  const bounties = await getCurrentBounties(season?.id ?? null);
+
   // Classement parallèle Sit&Go (RoundFormat.SITNGO) — voir
   // lib/ranking.ts, recalculateSitngoRanking : jamais mélangé au classement
   // général ci-dessus. Pas d'évolution manche par manche affichée ici (à la
@@ -81,6 +86,7 @@ export default async function ClassementPage() {
     podiums: r.podiums,
     totalKills: r.totalKills,
     totalBonusPoints: r.totalBonusPoints,
+    bounty: bounties.get(r.memberId) ?? null,
   }));
 
   // La rubrique Sit&Go doit rester visible (onglet + section) dès qu'un
@@ -119,6 +125,7 @@ export default async function ClassementPage() {
     podiums: r.podiums,
     totalKills: r.totalKills,
     totalBonusPoints: r.totalBonusPoints,
+    bounty: bounties.get(r.memberId) ?? null,
   }));
 
   // Tant que les manches de la saison ne sont pas ressaisies manche par

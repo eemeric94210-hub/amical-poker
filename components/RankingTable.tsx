@@ -20,6 +20,11 @@ export type RankingTableRow = {
   // vainqueur de la manche MTT/Deepstack précédente) — voir lib/ranking.ts.
   // Déjà inclus dans totalPoints, affiché ici à titre indicatif.
   totalBonusPoints: number;
+  // Titres de champion actuellement détenus ("MTT", "Deepstack", "Sit&Go") —
+  // voir lib/ranking.ts, getCurrentBounties. Null/absent si le joueur n'a
+  // aucun bounty sur la tête en ce moment. Affiché par un médaillon 🎯 à
+  // côté du pseudo.
+  bounty?: string[] | null;
 };
 
 type SortKey =
@@ -189,6 +194,14 @@ export default function RankingTable({
                   )
                 ) : (
                   <span className="text-sage italic">Privé</span>
+                )}
+                {r.isPublic && r.bounty && r.bounty.length > 0 && (
+                  <span
+                    className="ml-1 text-xs align-middle"
+                    title={`Bounty sur la tête : champion ${r.bounty.join(" & ")} en titre — a gagné une manche et n'a pas encore été détrôné`}
+                  >
+                    🎯
+                  </span>
                 )}
               </td>
               <td className="px-2 sm:px-4 py-2.5 sm:py-3 text-right font-mono-club">{r.totalPoints}</td>
