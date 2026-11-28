@@ -41,6 +41,10 @@ export async function recalculateRanking(seasonId: string) {
     const participations = memberResults.length;
     const wins = memberResults.filter((r) => r.position === 1).length;
     const podiums = memberResults.filter((r) => r.position <= 3).length;
+    // Table finale = terminer 10e place ou mieux (convention du club) —
+    // même principe cumulatif que wins/podiums, pas limité aux N meilleurs
+    // résultats. Voir Ranking.tablesFinales (prisma/schema.prisma).
+    const tablesFinales = memberResults.filter((r) => r.position <= 10).length;
     // Cumul de la saison, comme wins/podiums — pas limité aux N meilleurs
     // résultats (les kills sont un total de performance, pas un score).
     const totalKills = memberResults.reduce((sum, r) => sum + r.kills, 0);
@@ -59,6 +63,7 @@ export async function recalculateRanking(seasonId: string) {
         participations,
         wins,
         podiums,
+        tablesFinales,
         totalKills,
         totalBonusPoints,
         bestResult: best ? `${best}${best === 1 ? "er" : "e"}` : null,
@@ -70,6 +75,7 @@ export async function recalculateRanking(seasonId: string) {
         participations,
         wins,
         podiums,
+        tablesFinales,
         totalKills,
         totalBonusPoints,
         bestResult: best ? `${best}${best === 1 ? "er" : "e"}` : null,
@@ -119,6 +125,7 @@ export async function recalculateSitngoRanking(seasonId: string) {
     const participations = memberResults.length;
     const wins = memberResults.filter((r) => r.position === 1).length;
     const podiums = memberResults.filter((r) => r.position <= 3).length;
+    const tablesFinales = memberResults.filter((r) => r.position <= 10).length;
     const totalKills = memberResults.reduce((sum, r) => sum + r.kills, 0);
     const totalBonusPoints = memberResults.reduce((sum, r) => sum + r.bonusPoints, 0);
     const best = memberResults.reduce(
@@ -133,6 +140,7 @@ export async function recalculateSitngoRanking(seasonId: string) {
         participations,
         wins,
         podiums,
+        tablesFinales,
         totalKills,
         totalBonusPoints,
         bestResult: best ? `${best}${best === 1 ? "er" : "e"}` : null,
@@ -144,6 +152,7 @@ export async function recalculateSitngoRanking(seasonId: string) {
         participations,
         wins,
         podiums,
+        tablesFinales,
         totalKills,
         totalBonusPoints,
         bestResult: best ? `${best}${best === 1 ? "er" : "e"}` : null,

@@ -458,6 +458,11 @@ model Ranking {
   participations Int      @default(0)
   wins           Int      @default(0)
   podiums        Int      @default(0)
+  // Nombre de manches où le joueur a atteint la table finale (terminé
+  // 10e place ou mieux) — même principe cumulatif que wins/podiums, pas
+  // limité aux N meilleurs résultats. Voir lib/ranking.ts,
+  // recalculateRanking. Seuil fixé à 10 (convention du club).
+  tablesFinales  Int      @default(0)
   totalKills     Int      @default(0)
   // Cumul des Result.bonusPoints de la saison — déjà inclus dans
   // totalPoints, comme totalKills pas limité aux N meilleurs résultats.
@@ -483,6 +488,8 @@ model SitngoRanking {
   participations   Int      @default(0)
   wins             Int      @default(0)
   podiums          Int      @default(0)
+  // Voir Ranking.tablesFinales ci-dessus — même règle (position <= 10).
+  tablesFinales    Int      @default(0)
   totalKills       Int      @default(0)
   totalBonusPoints Int      @default(0)
   bestResult       String?

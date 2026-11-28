@@ -15,6 +15,9 @@ export type RankingTableRow = {
   participations: number;
   wins: number;
   podiums: number;
+  // Nombre de manches où le joueur a atteint la table finale (terminé 10e
+  // place ou mieux) — voir lib/ranking.ts, Ranking.tablesFinales.
+  tablesFinales: number;
   totalKills: number;
   // Cumul saison des points bonus "chasseur de champion" (sortir le
   // vainqueur de la manche MTT/Deepstack précédente) — voir lib/ranking.ts.
@@ -36,6 +39,7 @@ type SortKey =
   | "participations"
   | "wins"
   | "podiums"
+  | "tf"
   | "kills";
 type SortDir = "asc" | "desc";
 
@@ -51,6 +55,7 @@ const SORT_VALUE: Record<SortKey, (r: RankingTableRow) => string | number> = {
   participations: (r) => r.participations,
   wins: (r) => r.wins,
   podiums: (r) => r.podiums,
+  tf: (r) => r.tablesFinales,
   kills: (r) => r.totalKills,
 };
 
@@ -68,6 +73,7 @@ const DEFAULT_DIR: Record<SortKey, SortDir> = {
   participations: "desc",
   wins: "desc",
   podiums: "desc",
+  tf: "desc",
   kills: "desc",
 };
 
@@ -168,6 +174,13 @@ export default function RankingTable({
             <Th label="Participations" sortKey="participations" align="right" className="hidden md:table-cell" />
             <Th label="Victoires" sortKey="wins" align="right" className="hidden md:table-cell" />
             <Th label="Podiums" sortKey="podiums" align="right" className="hidden md:table-cell" />
+            <Th
+              label="TF"
+              sortKey="tf"
+              align="right"
+              className="hidden md:table-cell"
+              title="Nombre de tables finales atteintes (10e place ou mieux)"
+            />
             <Th label="Kills" sortKey="kills" align="right" title="Nombre de kills sur la saison" />
           </tr>
         </thead>
@@ -215,6 +228,7 @@ export default function RankingTable({
               <td className="px-2 sm:px-4 py-2.5 sm:py-3 text-right hidden md:table-cell">{r.participations}</td>
               <td className="px-2 sm:px-4 py-2.5 sm:py-3 text-right hidden md:table-cell">{r.wins}</td>
               <td className="px-2 sm:px-4 py-2.5 sm:py-3 text-right hidden md:table-cell">{r.podiums}</td>
+              <td className="px-2 sm:px-4 py-2.5 sm:py-3 text-right hidden md:table-cell">{r.tablesFinales}</td>
               <td className="px-2 sm:px-4 py-2.5 sm:py-3 text-right font-mono-club">{r.totalKills}</td>
             </tr>
           ))}
