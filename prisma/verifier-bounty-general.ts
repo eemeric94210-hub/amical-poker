@@ -3,37 +3,59 @@ import { PrismaClient } from "@prisma/client";
 const prisma = new PrismaClient();
 
 /**
- * Script de VÉRIFICATION (lecture seule, aucune écriture) pour le NOUVEAU
- * système de bounty du classement général, tel que précisé par le bureau :
+ * Script de VÉRIFICATION (lecture seule, aucune écriture) pour le système de
+ * bounty "médaillons" du classement général, tel que décrit par le document
+ * officiel du bureau "Système de points – Bounty Champions" (reçu le
+ * 28/11/2026) :
  *
- *  - MTT et Deepstack partagent UN SEUL bounty (pas un par format).
- *  - Le vainqueur du Deepstack vaut 10 pts, celui du MTT 5 pts.
- *  - Le titre ne change de mains QUE si son détenteur se fait personnellement
- *    BUSTER dans une manche MTT/Deepstack ultérieure (le busteur hérite du
- *    titre) — gagner une manche ne suffit PAS à prendre le titre à quelqu'un
- *    qui n'y a pas joué : il le garde même sans l'avoir emporté cette fois.
+ *  - Chaque victoire en MTT ou Deepstack crée un NOUVEAU médaillon (5 ou 10
+ *    pts) qui s'AJOUTE à ceux déjà détenus par son vainqueur — cumul
+ *    illimité (plusieurs médaillons du même type possibles sur un seul
+ *    joueur).
+ *  - Un médaillon reste actif indéfiniment, absence comprise, jusqu'à ce que
+ *    son détenteur soit personnellement busté — MTT et Deepstack partagent
+ *    le même système : un médaillon gagné en MTT se récupère aussi lors
+ *    d'un Deepstack, et inversement.
+ *  - À la capture, le busteur reçoit l'INTÉGRALITÉ des points de bounty du
+ *    joueur éliminé (somme de TOUS ses médaillons), qui les perd tous d'un
+ *    coup — le busteur ne reçoit PAS de médaillon en échange.
+ *  - Un médaillon fraîchement gagné n'est capturable qu'à partir de la
+ *    manche SUIVANTE.
  *
- * Remplace prisma/verifier-bounty-mtt4.ts, qui reflétait l'ANCIEN modèle
- * ("le vainqueur de chaque manche prend le titre de son format") — obsolète
- * depuis la clarification de la règle.
- *
- * Ce script rejoue tout l'historique MTT+Deepstack, manche par manche, en
- * affichant à chaque étape qui détient le titre et pourquoi, pour pouvoir
- * suivre exactement comment on arrive au détenteur final (censé être JPL,
- * et non GULP, après le bust de GULP).
+ * Affiche le parcours chronologique complet (MTT et Deepstack mêlés, dans
+ * l'ordre réel des manches) : qui gagne et quel médaillon il reçoit, qui est
+ * busté et par qui (avec les points de bounty capturés), et l'état complet
+ * des médaillons actifs après chaque manche.
  *
  * Usage : npx tsx prisma/verifier-bounty-general.ts
  */
 
+const MEDALLION_VALUE = { MTT: 5, DEEPSTACK: 10 } as const;
+
+type Holdings = { mtt: number; deepstack: number };
+
+function pointsOf(h: Holdings | undefined): number {
+  if (!h) return 0;
+  return h.mtt * MEDALLION_VALUE.MTT + h.deepstack * MEDALLION_VALUE.DEEPSTACK;
+}
+
+function labelOf(h: Holdings | undefined): string {
+  if (!h || (h.mtt === 0 && h.deepstack === 0)) return "aucun médaillon";
+  const parts: string[] = [];
+  if (h.mtt > 0) parts.push(`${h.mtt}× MTT`);
+  if (h.deepstack > 0) parts.push(`${h.deepstack}× Deepstack`);
+  return `${parts.join(" + ")} = ${pointsOf(h)} pts`;
+}
+
 async function main() {
   const rounds = await prisma.round.findMany({
     where: { format: { in: ["MTT", "DEEPSTACK"] } },
-    orderBy: { date: "asc" },
+    orderBy: [{ date: "asc" }, { number: "asc" }],
     select: { id: true, number: true, label: true, date: true, format: true },
   });
 
   if (rounds.length === 0) {
-    console.log("❌ Aucune manche MTT/Deepstack trouvée.");
+    console.log("Aucune manche MTT/Deepstack.");
     return;
   }
 
@@ -51,6 +73,7 @@ async function main() {
   ]);
 
   const nameOf = new Map(members.map((m) => [m.id, m.nickname]));
+  const name = (id: string) => nameOf.get(id) ?? id;
   const winnerByRound = new Map(winners.map((w) => [w.roundId, w.memberId]));
   const bustsByRound = new Map<string, { bustedMemberId: string; killerMemberId: string | null }[]>();
   for (const b of busts) {
@@ -59,60 +82,54 @@ async function main() {
     bustsByRound.set(b.roundId, list);
   }
 
-  let holder: string | null = null;
-  let holderFormat: "MTT" | "DEEPSTACK" | null = null;
-
-  console.log("🎯 Parcours chronologique du bounty général (MTT + Deepstack) :\n");
+  const holdings = new Map<string, Holdings>();
 
   for (const round of rounds) {
     const label = round.label ?? `${round.format} ${round.number}`;
     const dateStr = round.date.toISOString().slice(0, 10);
     const winnerId = winnerByRound.get(round.id) ?? null;
-    const winnerName = winnerId ? nameOf.get(winnerId) ?? winnerId : "— (pas de vainqueur enregistré)";
     const roundBusts = bustsByRound.get(round.id) ?? [];
 
-    let line = `${dateStr} — ${label} (${round.format}) — vainqueur : ${winnerName}`;
+    console.log(`\n═══ ${dateStr} — ${label} (${round.format}) ═══`);
+    console.log(`   Vainqueur : ${winnerId ? name(winnerId) : "— (pas de vainqueur enregistré)"}`);
 
-    if (!holder) {
-      if (winnerId) {
-        holder = winnerId;
-        holderFormat = round.format as "MTT" | "DEEPSTACK";
-        line += `  ⇒ 🎯 premier détenteur du bounty : ${winnerName}`;
-      } else {
-        line += `  (pas encore de détenteur)`;
+    // 1) Captures, sur l'état d'AVANT cette manche.
+    for (const b of roundBusts) {
+      if (!b.killerMemberId) continue;
+      const h = holdings.get(b.bustedMemberId);
+      const pts = pointsOf(h);
+      if (pts > 0) {
+        console.log(
+          `   💥 ${name(b.killerMemberId)} buste ${name(b.bustedMemberId)} (qui détenait ${labelOf(h)}) ⇒ +${pts} pts pour ${name(
+            b.killerMemberId
+          )}, médaillons de ${name(b.bustedMemberId)} supprimés`
+        );
+        holdings.set(b.bustedMemberId, { mtt: 0, deepstack: 0 });
       }
-      console.log(line);
-      continue;
     }
 
-    const holderName = nameOf.get(holder) ?? holder;
-
-    if (holder === winnerId) {
-      holderFormat = round.format as "MTT" | "DEEPSTACK";
-      line += `  ⇒ ${holderName} regagne, garde son bounty (valeur mise à jour sur ${round.format})`;
-      console.log(line);
-      continue;
+    // 2) Le vainqueur reçoit un nouveau médaillon (cumul).
+    if (winnerId) {
+      const before = holdings.get(winnerId) ?? { mtt: 0, deepstack: 0 };
+      const next = { ...before };
+      if (round.format === "MTT") next.mtt += 1;
+      else next.deepstack += 1;
+      holdings.set(winnerId, next);
+      console.log(`   🎯 ${name(winnerId)} reçoit un médaillon ${round.format} ⇒ détient désormais ${labelOf(next)}`);
     }
-
-    const bustOfHolder = roundBusts.find((b) => b.bustedMemberId === holder);
-    if (bustOfHolder) {
-      const newHolderId = bustOfHolder.killerMemberId ?? winnerId;
-      const newHolderName = newHolderId ? nameOf.get(newHolderId) ?? newHolderId : "— (aucun)";
-      line += `  ⇒ ${holderName} (détenteur) est busté${bustOfHolder.killerMemberId ? ` par ${nameOf.get(bustOfHolder.killerMemberId) ?? bustOfHolder.killerMemberId}` : ""} : le bounty passe à ${newHolderName}`;
-      holder = newHolderId;
-      holderFormat = round.format as "MTT" | "DEEPSTACK";
-    } else {
-      line += `  (${holderName} garde son bounty — absent ou non busté sur cette manche)`;
-    }
-    console.log(line);
   }
 
   console.log("\n────────────────────────────────────────");
-  if (!holder) {
-    console.log("🎯 Détenteur final du bounty général : aucun.");
+  console.log("État final des médaillons actifs :");
+  const holders = [...holdings.entries()].filter(([, h]) => h.mtt > 0 || h.deepstack > 0);
+  if (holders.length === 0) {
+    console.log("   Aucun joueur ne détient de médaillon actif.");
   } else {
-    const label = holderFormat === "DEEPSTACK" ? "Deepstack (10 pts)" : "MTT (5 pts)";
-    console.log(`🎯 Détenteur final du bounty général : ${nameOf.get(holder) ?? holder} — ${label}`);
+    holders
+      .sort((a, b) => pointsOf(b[1]) - pointsOf(a[1]))
+      .forEach(([memberId, h]) => {
+        console.log(`   🎯 ${name(memberId)} : ${labelOf(h)}`);
+      });
   }
 }
 

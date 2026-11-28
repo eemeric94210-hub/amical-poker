@@ -1,5 +1,4 @@
 import { PrismaClient } from "@prisma/client";
-import type { RoundFormat } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
@@ -7,22 +6,34 @@ const prisma = new PrismaClient();
  * Script à usage unique : recalcule position/points/bonusPoints de TOUTES
  * les manches ayant déjà un journal de busts (RoundBust) enregistré, avec la
  * version ACTUELLE de la logique de classement (lib/ranking.ts) — y compris
- * le bonus "chasseur de champion" (+5 pour sortir le champion MTT sortant,
- * +10 pour le champion Deepstack sortant, voir CHAMPION_BUST_BONUS).
+ * le bonus de bounty MTT/Deepstack (voir walkBountyHistory ci-dessous).
+ *
+ * Relancé le 28/11/2026 suite à la réception, par le bureau, du document
+ * officiel "Système de points – Bounty Champions", qui REMPLACE toutes les
+ * versions précédentes de la règle (y compris le modèle "un seul champion
+ * en titre par format" codé juste avant dans cette même session) :
+ *
+ *  - Chaque victoire en MTT ou Deepstack crée un NOUVEAU médaillon (5 ou 10
+ *    pts) qui s'AJOUTE à ceux déjà détenus par son vainqueur — cumul
+ *    illimité, aucun remplacement.
+ *  - Un médaillon reste actif indéfiniment, absence comprise, jusqu'à ce que
+ *    son détenteur soit personnellement busté (MTT ou Deepstack, peu
+ *    importe lequel).
+ *  - À ce moment-là, le busteur récupère l'INTÉGRALITÉ des points de bounty
+ *    du joueur éliminé (somme de tous ses médaillons), qui perd tous ses
+ *    médaillons d'un coup — mais le busteur ne reçoit PAS de médaillon en
+ *    échange (seule une victoire en tournoi en crée un).
+ *  - Un médaillon fraîchement gagné n'est capturable qu'à partir de la
+ *    manche SUIVANTE.
+ *
+ * Ce recalcul applique cette règle à tout l'historique déjà joué.
  *
  * Pourquoi ce script est nécessaire : syncPositionsFromBusts ne se relance
  * automatiquement QUE quand un bust est ajouté, modifié ou supprimé pour une
  * manche donnée (voir app/api/admin/busts/route.ts). Toute manche dont les
- * busts ont été saisis AVANT le déploiement du bonus (ex. Manche 1, saisie
- * par prisma/completer-saison-2026-2027.ts avec une copie de la logique
- * antérieure au bonus, ou une manche saisie via /admin avant le déploiement
- * du 19/09/2026) garde donc des Result à jour sur tout SAUF le bonus, qui
- * reste bloqué à 0 tant que personne ne re-touche un bust de cette manche.
- * Cas concret ayant révélé le problème : DRAGENARD a sorti GULP (vainqueur
- * de la Manche 1) en Manche 2, sans être crédité des +5 points — la formule
- * elle-même est correcte (vérifiée dans lib/ranking.ts), c'est le recalcul
- * qui n'avait jamais eu lieu pour cette manche depuis le déploiement du
- * bonus.
+ * busts ont été saisis AVANT un changement de règle garde donc des Result à
+ * jour sur tout SAUF le bonus de bounty, qui reste figé sur l'ancienne règle
+ * tant que personne ne re-touche un bust de cette manche.
  *
  * Ce script est sûr à relancer plusieurs fois : il ne fait que redériver
  * position/points/bonusPoints/kills à partir du journal de busts (source de
@@ -33,7 +44,7 @@ const prisma = new PrismaClient();
  * Logique dupliquée de lib/ranking.ts (comme les autres scripts prisma/*.ts
  * à usage unique, qui n'importent pas le code de l'app pour rester
  * indépendants des alias de chemin "@/") — à tenir à jour avec ce fichier si
- * la formule de points ou de bonus change à nouveau.
+ * la formule de points ou de bounty change à nouveau.
  *
  * IMPORTANT (corrigé le 17/10/2026) : le Sit&Go (RoundFormat.SITNGO) a son
  * propre classement parallèle (table SitngoRanking, voir
@@ -47,7 +58,7 @@ const prisma = new PrismaClient();
  */
 
 // ─────────────────────────────────────────────────────────────────────────
-// Logique de classement (copie de lib/ranking.ts, version au 17/10/2026)
+// Logique de classement (copie de lib/ranking.ts, version au 28/11/2026)
 // ─────────────────────────────────────────────────────────────────────────
 
 type GroupInfo = { roundIds: string[]; canonicalId: string };
@@ -76,24 +87,89 @@ function pointsForPosition(
   return byParticipants?.[String(position)] ?? 0;
 }
 
-const CHAMPION_BUST_BONUS: Record<string, number> = {
-  MTT: 5,
-  DEEPSTACK: 10,
-  SITNGO: 5,
-};
+// Système de bounty "médaillons" MTT/Deepstack — copie de lib/ranking.ts
+// (voir ce fichier pour la doc complète de la règle). Chaque victoire crée
+// un nouveau médaillon qui s'ajoute à ceux déjà détenus par le vainqueur
+// (cumul illimité) ; un médaillon reste actif tant que son détenteur n'est
+// pas personnellement busté (absence sans effet) ; à la capture, le
+// busteur reçoit l'intégralité des points de TOUS les médaillons du joueur
+// éliminé, qui les perd tous d'un coup — le busteur ne reçoit jamais de
+// médaillon en échange.
+const MEDALLION_VALUE = { MTT: 5, DEEPSTACK: 10 } as const;
 
-async function previousFormatWinner(format: RoundFormat, beforeDate: Date): Promise<string | null> {
-  const winner = await prisma.result.findFirst({
-    where: { position: 1, round: { format, date: { lt: beforeDate } } },
-    orderBy: { round: { date: "desc" } },
-    select: { memberId: true },
+// Bonus Sit&Go — système séparé, voir previousSitngoWinner plus bas.
+const SITNGO_BUST_BONUS = 5;
+
+type BountyHoldings = { mtt: number; deepstack: number };
+
+function bountyPointsOf(h: BountyHoldings | undefined): number {
+  if (!h) return 0;
+  return h.mtt * MEDALLION_VALUE.MTT + h.deepstack * MEDALLION_VALUE.DEEPSTACK;
+}
+
+// Copie de lib/ranking.ts/walkBountyHistory (voir ce fichier pour la doc
+// complète) : rejoue chronologiquement les manches MTT/Deepstack pour
+// reconstituer, juste avant la date indiquée, les médaillons actifs de
+// chaque joueur.
+async function walkBountyHistory(beforeDate: Date): Promise<Map<string, BountyHoldings>> {
+  const rounds = await prisma.round.findMany({
+    where: { format: { in: ["MTT", "DEEPSTACK"] }, date: { lt: beforeDate } },
+    orderBy: [{ date: "asc" }, { number: "asc" }],
+    select: { id: true, format: true },
   });
-  return winner?.memberId ?? null;
+
+  const holdings = new Map<string, BountyHoldings>();
+  if (rounds.length === 0) return holdings;
+
+  const roundIds = rounds.map((r) => r.id);
+  const [winners, busts] = await Promise.all([
+    prisma.result.findMany({
+      where: { roundId: { in: roundIds }, position: 1 },
+      select: { roundId: true, memberId: true },
+    }),
+    prisma.roundBust.findMany({
+      where: { roundId: { in: roundIds } },
+      select: { roundId: true, bustedMemberId: true },
+    }),
+  ]);
+
+  const winnerByRound = new Map(winners.map((w) => [w.roundId, w.memberId]));
+  const bustsByRound = new Map<string, { bustedMemberId: string }[]>();
+  for (const b of busts) {
+    const list = bustsByRound.get(b.roundId) ?? [];
+    list.push(b);
+    bustsByRound.set(b.roundId, list);
+  }
+
+  for (const round of rounds) {
+    const roundBusts = bustsByRound.get(round.id) ?? [];
+
+    // 1) Captures, sur l'état d'AVANT cette manche.
+    for (const b of roundBusts) {
+      const h = holdings.get(b.bustedMemberId);
+      if (h && (h.mtt > 0 || h.deepstack > 0)) {
+        holdings.set(b.bustedMemberId, { mtt: 0, deepstack: 0 });
+      }
+    }
+
+    // 2) Le vainqueur de cette manche reçoit un nouveau médaillon (cumul).
+    const winnerId = winnerByRound.get(round.id);
+    if (winnerId) {
+      const h = holdings.get(winnerId) ?? { mtt: 0, deepstack: 0 };
+      const next = { ...h };
+      if (round.format === "MTT") next.mtt += 1;
+      else next.deepstack += 1;
+      holdings.set(winnerId, next);
+    }
+  }
+
+  return holdings;
 }
 
 // Équivalent pour le Sit&Go, mais restreint à la saison indiquée — voir
 // lib/ranking.ts, previousSitngoWinner : le titre Sit&Go ne se transmet pas
-// d'une saison à l'autre, contrairement au titre MTT/Deepstack.
+// d'une saison à l'autre, contrairement au système de médaillons MTT/
+// Deepstack.
 async function previousSitngoWinner(seasonId: string, beforeDate: Date): Promise<string | null> {
   const winner = await prisma.result.findFirst({
     where: { position: 1, round: { format: "SITNGO", seasonId, date: { lt: beforeDate } } },
@@ -132,9 +208,8 @@ async function syncPositionsFromBusts(roundId: string) {
   if (n === 0) return;
 
   const tournamentDate = canonicalRound?.date ?? new Date();
-  const [previousMttWinnerId, previousDeepstackWinnerId, previousSitngoWinnerId] = await Promise.all([
-    round.format !== "SITNGO" ? previousFormatWinner("MTT", tournamentDate) : Promise.resolve(null),
-    round.format !== "SITNGO" ? previousFormatWinner("DEEPSTACK", tournamentDate) : Promise.resolve(null),
+  const [preRoundHoldings, previousSitngoWinnerId] = await Promise.all([
+    round.format !== "SITNGO" ? walkBountyHistory(tournamentDate) : Promise.resolve(new Map<string, BountyHoldings>()),
     round.format === "SITNGO" ? previousSitngoWinner(round.seasonId, tournamentDate) : Promise.resolve(null),
   ]);
 
@@ -143,23 +218,24 @@ async function syncPositionsFromBusts(roundId: string) {
   // classement général — voir lib/ranking.ts, syncPositionsFromBusts
   // (corrigé le 17/10/2026, suite à un bonus MTT/Deepstack erroné constaté
   // sur le 1er Sit&Go de la saison ; bonus Sit&Go dédié ajouté dans la
-  // foulée).
+  // foulée). Côté MTT/Deepstack, le busteur récupère l'intégralité des
+  // points de TOUS les médaillons du joueur éliminé (voir
+  // walkBountyHistory ci-dessus — règle reprécisée le 28/11/2026 par le
+  // document officiel du bureau, voir lib/ranking.ts).
   const bonusByMember = new Map<string, number>();
   if (round.format === "SITNGO") {
     for (const b of busts) {
       if (!b.killerMemberId) continue;
       if (previousSitngoWinnerId && b.bustedMemberId === previousSitngoWinnerId) {
-        bonusByMember.set(b.killerMemberId, (bonusByMember.get(b.killerMemberId) ?? 0) + CHAMPION_BUST_BONUS.SITNGO);
+        bonusByMember.set(b.killerMemberId, (bonusByMember.get(b.killerMemberId) ?? 0) + SITNGO_BUST_BONUS);
       }
     }
   } else {
     for (const b of busts) {
       if (!b.killerMemberId) continue;
-      let bonus = 0;
-      if (previousMttWinnerId && b.bustedMemberId === previousMttWinnerId) bonus += CHAMPION_BUST_BONUS.MTT;
-      if (previousDeepstackWinnerId && b.bustedMemberId === previousDeepstackWinnerId) bonus += CHAMPION_BUST_BONUS.DEEPSTACK;
-      if (bonus > 0) {
-        bonusByMember.set(b.killerMemberId, (bonusByMember.get(b.killerMemberId) ?? 0) + bonus);
+      const bounty = bountyPointsOf(preRoundHoldings.get(b.bustedMemberId));
+      if (bounty > 0) {
+        bonusByMember.set(b.killerMemberId, (bonusByMember.get(b.killerMemberId) ?? 0) + bounty);
       }
     }
   }
@@ -377,7 +453,7 @@ async function main() {
   }
   console.log(`✅ Classement général (Ranking) et classement Sit&Go (SitngoRanking) recalculés pour ${touchedSeasonIds.size} saison(s).`);
 
-  console.log("\n🎉 Script terminé — barème à jour, bonus « chasseur de champion » et classements Sit&Go/général synchronisés partout.");
+  console.log("\n🎉 Script terminé — barème à jour, bounty médaillons MTT/Deepstack et classements Sit&Go/général synchronisés partout.");
 }
 
 main()
