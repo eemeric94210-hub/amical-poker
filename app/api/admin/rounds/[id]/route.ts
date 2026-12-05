@@ -77,5 +77,70 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   }
 
   const round = await prisma.round.update({ where: { id: params.id }, data });
+
+  // Une manche qui quitte le format DEEPSTACK ne doit plus avoir de Sit&Go
+  // lié (voir Round.linkedDeepstackRoundId) : un Sit&Go ne se joue qu'en
+  // marge d'un VRAI Day 2 de Deepstack. On supprime silencieusement ce(s)
+  // Sit&Go orphelin(s) s'ils n'ont encore ni inscription ni résultat (cas
+  // normal, puisqu'ils datent d'avant le changement de format) ; s'ils ont
+  // déjà des inscrits ou un journal de busts, on les laisse en l'état pour
+  // ne jamais perdre de données sans intervention explicite (voir DELETE
+  // ci-dessous pour une suppression manuelle dans ce cas).
+  if (existing.format === "DEEPSTACK" && parsed.data.format && parsed.data.format !== "DEEPSTACK") {
+    const orphanSitngos = await prisma.round.findMany({
+      where: { linkedDeepstackRoundId: params.id, format: "SITNGO" },
+      select: { id: true },
+    });
+    for (const sitngo of orphanSitngos) {
+      const [regCount, resCount, bustCount] = await Promise.all([
+        prisma.roundRegistration.count({ where: { roundId: sitngo.id } }),
+        prisma.result.count({ where: { roundId: sitngo.id } }),
+        prisma.roundBust.count({ where: { roundId: sitngo.id } }),
+      ]);
+      if (regCount === 0 && resCount === 0 && bustCount === 0) {
+        await prisma.roundOperationLog.deleteMany({ where: { roundId: sitngo.id } });
+        await prisma.round.delete({ where: { id: sitngo.id } });
+      }
+    }
+  }
+
   return NextResponse.json(round);
+}
+
+/**
+ * DELETE /api/admin/rounds/:id — supprime une manche. Réservé à l'admin
+ * (seuil plus strict que PATCH ci-dessus : suppression irréversible).
+ * Refuse si la manche a déjà des inscriptions, résultats ou busts — pour ne
+ * jamais effacer silencieusement de vraies données ; sert surtout à nettoyer
+ * une manche créée par erreur, ou un Sit&Go devenu orphelin (voir PATCH
+ * ci-dessus pour le nettoyage automatique au changement de format).
+ */
+export async function DELETE(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
+  const session = await getServerSession(authOptions);
+  if (!session?.user || !hasRole((session.user as any).role, "ADMIN")) {
+    return NextResponse.json({ error: "Droits insuffisants" }, { status: 403 });
+  }
+
+  const existing = await prisma.round.findUnique({ where: { id: params.id } });
+  if (!existing) {
+    return NextResponse.json({ error: "Manche introuvable" }, { status: 404 });
+  }
+
+  const [regCount, resCount, bustCount] = await Promise.all([
+    prisma.roundRegistration.count({ where: { roundId: params.id } }),
+    prisma.result.count({ where: { roundId: params.id } }),
+    prisma.roundBust.count({ where: { roundId: params.id } }),
+  ]);
+  if (regCount > 0 || resCount > 0 || bustCount > 0) {
+    return NextResponse.json(
+      { error: "Impossible de supprimer : des inscriptions, résultats ou busts existent déjà pour cette manche." },
+      { status: 400 }
+    );
+  }
+
+  await prisma.roundOperationLog.deleteMany({ where: { roundId: params.id } });
+  await prisma.round.delete({ where: { id: params.id } });
+
+  return NextResponse.json({ ok: true });
 }
