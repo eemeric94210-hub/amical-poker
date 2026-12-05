@@ -127,19 +127,24 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
     return NextResponse.json({ error: "Manche introuvable" }, { status: 404 });
   }
 
-  const [regCount, resCount, bustCount] = await Promise.all([
-    prisma.roundRegistration.count({ where: { roundId: params.id } }),
+  // Une inscription ANNULÉE (désinscription) ne bloque pas la suppression —
+  // seule une inscription encore active (INSCRIT/LISTE_ATTENTE) protège la
+  // manche. Les lignes ANNULE restantes sont nettoyées ci-dessous avec le
+  // reste de l'historique, puisque la manche elle-même disparaît.
+  const [activeRegCount, resCount, bustCount] = await Promise.all([
+    prisma.roundRegistration.count({ where: { roundId: params.id, status: { not: "ANNULE" } } }),
     prisma.result.count({ where: { roundId: params.id } }),
     prisma.roundBust.count({ where: { roundId: params.id } }),
   ]);
-  if (regCount > 0 || resCount > 0 || bustCount > 0) {
+  if (activeRegCount > 0 || resCount > 0 || bustCount > 0) {
     return NextResponse.json(
-      { error: "Impossible de supprimer : des inscriptions, résultats ou busts existent déjà pour cette manche." },
+      { error: "Impossible de supprimer : des inscriptions actives, résultats ou busts existent déjà pour cette manche." },
       { status: 400 }
     );
   }
 
   await prisma.roundOperationLog.deleteMany({ where: { roundId: params.id } });
+  await prisma.roundRegistration.deleteMany({ where: { roundId: params.id } });
   await prisma.round.delete({ where: { id: params.id } });
 
   return NextResponse.json({ ok: true });
