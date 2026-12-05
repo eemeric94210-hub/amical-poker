@@ -10,7 +10,9 @@ import AdminUnregisterButton from "@/components/AdminUnregisterButton";
 import CfepaRoundRolesPanel, { type CfepaRegisteredPlayer } from "@/components/CfepaRoundRolesPanel";
 import SitngoRegistrationPanel from "@/components/SitngoRegistrationPanel";
 import AdminRegisterPanel from "@/components/AdminRegisterPanel";
+import EditRoundPanel from "@/components/EditRoundPanel";
 import StartingStackInput from "@/components/StartingStackInput";
+import ResultsAdminPanel from "@/components/ResultsAdminPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -215,6 +217,49 @@ export default async function CalendrierManchePage(props: { params: Promise<{ id
     }
   }
 
+  // Réservé au rôle ADMIN (pas seulement bureau/responsable) : permet de
+  // corriger le classement et le journal des busts de CETTE manche
+  // directement ici, sans passer par /admin/resultats — voir
+  // components/ResultsAdminPanel.tsx (même composant, utilisé ici verrouillé
+  // sur cette seule manche via lockedRoundId). Une manche CFEPA n'a pas de
+  // classement (voir isCfepaRound plus haut) : jamais proposé pour elle.
+  const isAdmin = hasRole(role, "ADMIN");
+  let roundsForResultsPanel: any[] = [];
+  let membersForResultsPanel: any[] = [];
+  if (isAdmin && !isCfepaRound) {
+    const resultsRoundInclude = {
+      registrations: {
+        where: { status: "INSCRIT" as const },
+        include: { member: { select: { id: true, firstName: true, lastName: true, nickname: true } } },
+      },
+      results: {
+        include: { member: { select: { id: true, firstName: true, lastName: true, nickname: true } } },
+      },
+    };
+    const rawGroupRounds = await prisma.round.findMany({
+      where: round.groupId ? { OR: [{ id: round.id }, { groupId: round.groupId }] } : { id: round.id },
+      orderBy: { date: "desc" },
+      include: resultsRoundInclude,
+    });
+    const groupHasWinner = new Map<string, boolean>();
+    for (const r of rawGroupRounds) {
+      if (r.groupId && r.results.some((res) => res.position === 1)) {
+        groupHasWinner.set(r.groupId, true);
+      }
+    }
+    const roundsWithClosed = rawGroupRounds.map((r) => ({
+      ...r,
+      closed: r.results.some((res) => res.position === 1) || (r.groupId ? !!groupHasWinner.get(r.groupId) : false),
+    }));
+    roundsForResultsPanel = JSON.parse(JSON.stringify(roundsWithClosed));
+    const activeMembers = await prisma.member.findMany({
+      where: { membershipStatus: "ACTIF" },
+      orderBy: { nickname: "asc" },
+      select: { id: true, firstName: true, lastName: true, nickname: true },
+    });
+    membersForResultsPanel = JSON.parse(JSON.stringify(activeMembers));
+  }
+
   return (
     <div className="px-7 py-14">
       <div className="max-w-2xl mx-auto panel">
@@ -253,6 +298,34 @@ export default async function CalendrierManchePage(props: { params: Promise<{ id
           {" · "}
           {FORMAT_LABEL[round.format] ?? round.format}
         </p>
+
+        {canEnterResults && (
+          <EditRoundPanel
+            roundId={round.id}
+            initialDate={new Date(round.date).toISOString().slice(0, 10)}
+            initialOpenTime={round.openTime}
+            initialStartTime={round.startTime}
+            initialLocation={round.location}
+            initialFormat={round.format}
+            initialMaxSeats={round.maxSeats}
+            initialLabel={round.label ?? ""}
+          />
+        )}
+
+        {isAdmin && !isCfepaRound && roundsForResultsPanel.length > 0 && (
+          <div className="mb-8">
+            <h2 className="text-base font-serif font-semibold mb-3">
+              Classement &amp; busts (admin)
+            </h2>
+            <ResultsAdminPanel
+              seasonLabel={round.season.label}
+              initialRounds={roundsForResultsPanel}
+              members={membersForResultsPanel}
+              initialRoundId={round.id}
+              lockedRoundId={round.id}
+            />
+          </div>
+        )}
 
         {isSitngoRound && round.linkedDeepstackRound && (
           <p className="text-xs text-sage mb-6">

@@ -145,11 +145,18 @@ export default function ResultsAdminPanel({
   // silencieusement sur une autre manche).
   const [selectedRoundId, setSelectedRoundId] = useState<string>(() => {
     if (lockedRoundId) return lockedRoundId;
-    const requested = initialRoundId ? rounds.find((r) => r.id === initialRoundId && !r.closed) : null;
+    // Une manche explicitement demandée (deep-link ?manche=, ou choisie dans
+    // le sélecteur) reste sélectionnable même clôturée — seule la sélection
+    // par défaut (aucune demande explicite) évite les manches clôturées.
+    const requested = initialRoundId ? rounds.find((r) => r.id === initialRoundId) : null;
     return requested?.id ?? rounds.find((r) => !r.closed)?.id ?? "";
   });
   const selectedRound = rounds.find((r) => r.id === selectedRoundId) ?? null;
   const [error, setError] = useState<string | null>(null);
+  // Une manche clôturée reste verrouillée en lecture seule tant que
+  // l'admin n'a pas explicitement cliqué sur "Corriger quand même" —
+  // voir le bandeau d'avertissement ci-dessous.
+  const [forceUnlock, setForceUnlock] = useState(false);
 
   // ── Participants ajoutés manuellement (joueurs présents mais non inscrits
   // en ligne) et derniers résultats connus — rechargés après chaque bust
@@ -172,6 +179,11 @@ export default function ResultsAdminPanel({
   const [bustKillerId, setBustKillerId] = useState("");
   const [savingBust, setSavingBust] = useState(false);
   const [deletingBustId, setDeletingBustId] = useState<string | null>(null);
+  // Correction en place du "Killé par" d'un bust déjà saisi (sans passer par
+  // une suppression puis un ré-ajout) — voir saveEditBust ci-dessous.
+  const [editingBustId, setEditingBustId] = useState<string | null>(null);
+  const [editKillerId, setEditKillerId] = useState("");
+  const [savingEditId, setSavingEditId] = useState<string | null>(null);
 
   async function loadBusts(roundId: string) {
     setLoadingBusts(true);
@@ -206,6 +218,9 @@ export default function ResultsAdminPanel({
     setBustKillerId("");
     setExtraParticipants([]);
     setError(null);
+    setForceUnlock(false);
+    setEditingBustId(null);
+    setEditKillerId("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRoundId]);
 
@@ -253,6 +268,60 @@ export default function ResultsAdminPanel({
     router.refresh();
   }
 
+  function startEditBust(b: Bust) {
+    setEditingBustId(b.id);
+    setEditKillerId(b.killerMemberId ?? "");
+    setBustError(null);
+  }
+
+  function cancelEditBust() {
+    setEditingBustId(null);
+    setEditKillerId("");
+  }
+
+  // Corrige le "Killé par" d'un bust déjà saisi : repose sur le même upsert
+  // que l'ajout initial (POST /api/admin/busts, clé unique roundId +
+  // bustedMemberId) — la place du bust corrigé n'est pas affectée.
+  async function saveEditBust(b: Bust) {
+    if (!selectedRound) return;
+    if (editKillerId && editKillerId === b.bustedMemberId) {
+      setBustError("Un joueur ne peut pas s'être killé lui-même.");
+      return;
+    }
+    setBustError(null);
+    setSavingEditId(b.id);
+    const res = await fetch("/api/admin/busts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        roundId: selectedRound.id,
+        bustedMemberId: b.bustedMemberId,
+        killerMemberId: editKillerId || null,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    setSavingEditId(null);
+    if (!res.ok) {
+      setBustError(data.error || "La correction a échoué.");
+      return;
+    }
+    setEditingBustId(null);
+    setEditKillerId("");
+    await Promise.all([loadBusts(selectedRound.id), loadResults(selectedRound.id)]);
+    router.refresh();
+  }
+
+  // Candidats "Killé par" lors d'une correction : tout joueur présent à la
+  // manche (inscrit ou ajouté), sauf le busté lui-même — contrairement à
+  // l'ajout d'un nouveau bust, un joueur déjà busté peut rester désigné
+  // comme killer d'une correction (ex. deux éliminations au même coup).
+  function killerOptionsFor(bustedMemberId: string) {
+    return rows
+      .filter((r) => r.memberId !== bustedMemberId)
+      .map((r) => ({ id: r.memberId, nickname: r.nickname }))
+      .sort((a, b) => a.nickname.localeCompare(b.nickname));
+  }
+
   // Le journal des busts ne propose que les joueurs présents à cette manche
   // (inscrits, plus ceux ajoutés manuellement ci-dessous) — jamais tout le
   // fichier des membres — et retire au fur et à mesure les joueurs déjà
@@ -278,8 +347,9 @@ export default function ResultsAdminPanel({
 
   // Manche clôturée (vainqueur déterminé) : le journal des busts, l'ajout de
   // joueur présent et la suppression de bust sont verrouillés en lecture
-  // seule pour cette manche.
-  const locked = selectedRound ? selectedRound.closed : false;
+  // seule par défaut pour cette manche — sauf si l'admin a explicitement
+  // cliqué sur "Corriger quand même" (forceUnlock, voir bandeau ci-dessous).
+  const locked = selectedRound ? selectedRound.closed && !forceUnlock : false;
 
   async function addParticipant() {
     if (!selectedRound || !addParticipantId) return;
@@ -340,7 +410,7 @@ export default function ResultsAdminPanel({
                 {rounds.map((r) => {
                   const dayLabel = groupDayLabel(r, rounds);
                   return (
-                    <option key={r.id} value={r.id} disabled={r.closed}>
+                    <option key={r.id} value={r.id}>
                       Manche {r.number}
                       {dayLabel ? ` (${dayLabel})` : ""},{" "}
                       {new Date(r.date).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}{" "}
@@ -359,8 +429,8 @@ export default function ResultsAdminPanel({
 
           {!selectedRound && !lockedRoundId && rounds.every((r) => r.closed) && (
             <div className="border border-ink/10 rounded-lg px-4 py-8 text-center text-sage text-sm">
-              Toutes les manches de cette saison sont clôturées. Leur journal
-              de busts n&apos;est plus modifiable.
+              Toutes les manches de cette saison sont clôturées. Choisissez-en
+              une ci-dessus pour consulter ou corriger son journal de busts.
             </div>
           )}
 
@@ -390,9 +460,26 @@ export default function ResultsAdminPanel({
                 </p>
 
                 {locked && (
-                  <div className="mb-4 border border-amber-300 bg-amber-50 text-amber-800 text-sm rounded-lg px-4 py-2.5">
-                    Cette manche est clôturée (un vainqueur a été déterminé).
-                    Son journal de busts n&apos;est plus modifiable.
+                  <div className="mb-4 border border-amber-300 bg-amber-50 text-amber-800 text-sm rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Cette manche est clôturée (un vainqueur a été
+                      déterminé). Son journal de busts est verrouillé par
+                      défaut pour éviter toute modification accidentelle.
+                    </span>
+                    <button
+                      onClick={() => setForceUnlock(true)}
+                      className="text-xs underline underline-offset-2 whitespace-nowrap shrink-0"
+                    >
+                      Corriger quand même
+                    </button>
+                  </div>
+                )}
+
+                {selectedRound.closed && forceUnlock && (
+                  <div className="mb-4 border border-sage/30 bg-paper-dim text-sage text-xs rounded-lg px-4 py-2.5">
+                    Correction d&apos;une manche clôturée : le classement et
+                    les kills sont recalculés automatiquement après chaque
+                    bust ajouté, corrigé ou supprimé.
                   </div>
                 )}
 
@@ -412,28 +499,73 @@ export default function ResultsAdminPanel({
                           <th className="px-4 py-2 font-medium w-20">Place</th>
                           <th className="px-4 py-2 font-medium">A busté</th>
                           <th className="px-4 py-2 font-medium">Killé par</th>
-                          <th className="px-4 py-2 font-medium w-24">&nbsp;</th>
+                          <th className="px-4 py-2 font-medium w-36">&nbsp;</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {busts.map((b) => (
-                          <tr key={b.id} className="border-t border-ink/10">
-                            <td className="px-4 py-2 font-mono-club">{b.position}</td>
-                            <td className="px-4 py-2 font-medium">{b.bustedMember.nickname}</td>
-                            <td className="px-4 py-2 text-sage">{b.killerMember?.nickname ?? "—"}</td>
-                            <td className="px-4 py-2">
-                              {!locked && (
-                                <button
-                                  onClick={() => deleteBust(b.id)}
-                                  disabled={deletingBustId === b.id}
-                                  className="text-xs text-crimson underline underline-offset-2 disabled:opacity-50"
-                                >
-                                  {deletingBustId === b.id ? "…" : "Supprimer"}
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
+                        {busts.map((b) => {
+                          const isEditing = editingBustId === b.id;
+                          return (
+                            <tr key={b.id} className="border-t border-ink/10">
+                              <td className="px-4 py-2 font-mono-club">{b.position}</td>
+                              <td className="px-4 py-2 font-medium">{b.bustedMember.nickname}</td>
+                              <td className="px-4 py-2 text-sage">
+                                {isEditing ? (
+                                  <select
+                                    value={editKillerId}
+                                    onChange={(e) => setEditKillerId(e.target.value)}
+                                    className="border border-ink/15 rounded px-2 py-1 text-xs bg-white"
+                                  >
+                                    <option value="">— Stack retiré (pas de killer) —</option>
+                                    {killerOptionsFor(b.bustedMemberId).map((m) => (
+                                      <option key={m.id} value={m.id}>
+                                        {m.nickname}
+                                      </option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  b.killerMember?.nickname ?? "—"
+                                )}
+                              </td>
+                              <td className="px-4 py-2 whitespace-nowrap">
+                                {!locked &&
+                                  (isEditing ? (
+                                    <span className="inline-flex gap-2.5">
+                                      <button
+                                        onClick={() => saveEditBust(b)}
+                                        disabled={savingEditId === b.id}
+                                        className="text-xs text-forest underline underline-offset-2 disabled:opacity-50"
+                                      >
+                                        {savingEditId === b.id ? "…" : "Enregistrer"}
+                                      </button>
+                                      <button
+                                        onClick={cancelEditBust}
+                                        className="text-xs text-sage underline underline-offset-2"
+                                      >
+                                        Annuler
+                                      </button>
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex gap-2.5">
+                                      <button
+                                        onClick={() => startEditBust(b)}
+                                        className="text-xs text-ink underline underline-offset-2"
+                                      >
+                                        Corriger
+                                      </button>
+                                      <button
+                                        onClick={() => deleteBust(b.id)}
+                                        disabled={deletingBustId === b.id}
+                                        className="text-xs text-crimson underline underline-offset-2 disabled:opacity-50"
+                                      >
+                                        {deletingBustId === b.id ? "…" : "Supprimer"}
+                                      </button>
+                                    </span>
+                                  ))}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
