@@ -10,7 +10,6 @@ import AdminUnregisterButton from "@/components/AdminUnregisterButton";
 import CfepaRoundRolesPanel, { type CfepaRegisteredPlayer } from "@/components/CfepaRoundRolesPanel";
 import SitngoRegistrationPanel from "@/components/SitngoRegistrationPanel";
 import AdminRegisterPanel from "@/components/AdminRegisterPanel";
-import EditRoundPanel from "@/components/EditRoundPanel";
 import StartingStackInput from "@/components/StartingStackInput";
 
 export const dynamic = "force-dynamic";
@@ -254,19 +253,6 @@ export default async function CalendrierManchePage(props: { params: Promise<{ id
           {" · "}
           {FORMAT_LABEL[round.format] ?? round.format}
         </p>
-
-        {canEnterResults && (
-          <EditRoundPanel
-            roundId={round.id}
-            initialDate={new Date(round.date).toISOString().slice(0, 10)}
-            initialOpenTime={round.openTime}
-            initialStartTime={round.startTime}
-            initialLocation={round.location}
-            initialFormat={round.format}
-            initialMaxSeats={round.maxSeats}
-            initialLabel={round.label ?? ""}
-          />
-        )}
 
         {isSitngoRound && round.linkedDeepstackRound && (
           <p className="text-xs text-sage mb-6">
